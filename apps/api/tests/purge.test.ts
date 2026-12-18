@@ -162,7 +162,7 @@ describe('Purga', () => {
     // por llave foránea recién en producción. Que falle acá.
     const rows = await prismaAdmin.$queryRawUnsafe<{ table_name: string }[]>(
       `SELECT DISTINCT table_name FROM information_schema.columns
-        WHERE table_schema = 'public' AND column_name = 'tenant_id'`,
+        WHERE table_schema = current_schema() AND column_name = 'tenant_id'`,
     );
     const faltantes = rows
       .map((r) => r.table_name)

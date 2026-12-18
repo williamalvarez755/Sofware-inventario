@@ -13,6 +13,9 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma migrate reset --force",
     "check:stock": "tsx scripts/check-stock.ts",
+    "verificar:base": "tsx scripts/verificar-base.ts",
+    "volcado:esquema": "tsx scripts/volcado-a-esquema.ts",
+    "supabase": "tsx scripts/mudanza-supabase.ts",
     "load-test": "tsx scripts/load-test.ts",
     "limpiar:tiendas": "tsx scripts/limpiar-tiendas-de-prueba.ts",
     "test": "vitest run"

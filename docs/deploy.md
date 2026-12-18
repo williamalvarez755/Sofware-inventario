@@ -3,6 +3,11 @@
 > Estado del documento: actualizado a **Fase 7** (2026-08-02).
 > El deploy continuo es `git push` una vez configurado (D-017): Render hace
 > autodeploy desde GitHub; no hay pipelines propios.
+>
+> **Base de datos en Supabase desde el 2026-12-16:** Minimarket corre en su propio
+> proyecto («Mini Market»), separado del otro sistema. El procedimiento, el
+> comando guiado y las variables de Render están en [supabase.md](supabase.md)
+> (D-079, D-080 y D-082). Lo de Aiven en esta guía queda como referencia.
 
 ## El orden importa
 

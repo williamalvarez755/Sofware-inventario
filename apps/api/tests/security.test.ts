@@ -73,7 +73,10 @@ describe('No filtración de material de autenticación', () => {
     const forbidden = ['recovery_codes', 'refresh_tokens', 'platform_users', 'user_totp'];
     for (const table of forbidden) {
       const [row] = await prismaAdmin.$queryRawUnsafe<{ puede: boolean }[]>(
-        `SELECT has_table_privilege('app_runtime', 'public.${table}', 'SELECT') AS puede`,
+        // El esquema de la conexión, no `public`: en la base compartida (D-078)
+        // `public` es de OTRO sistema y ahí hay otra tabla `users`.
+        `SELECT has_table_privilege('app_runtime', format('%I.%I', current_schema(), '${table}'),
+                                    'SELECT') AS puede`,
       );
       expect(row!.puede, `app_runtime no debe leer ${table}`).toBe(false);
     }
@@ -83,7 +86,7 @@ describe('No filtración de material de autenticación', () => {
     // D-033: el secreto vive en user_totp, así que `users` es una tabla normal
     // para el runtime — ninguna consulta futura se romperá por permisos.
     const [row] = await prismaAdmin.$queryRaw<{ puede: boolean }[]>`
-      SELECT has_table_privilege('app_runtime', 'public.users', 'SELECT') AS puede`;
+      SELECT has_table_privilege('app_runtime', format('%I.users', current_schema()), 'SELECT') AS puede`;
     expect(row!.puede).toBe(true);
   });
 });

@@ -17,14 +17,27 @@ BEGIN
 END
 $$;
 
-GRANT USAGE ON SCHEMA public TO app_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_runtime;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_runtime;
--- Tablas futuras creadas por el rol de migraciones heredan los permisos:
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_runtime;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT USAGE, SELECT ON SEQUENCES TO app_runtime;
+-- Los permisos van sobre el esquema DE ESTA APLICACIÓN, sea cual sea: `public`
+-- en una base propia (desarrollo, Aiven) o `minimarket` en una base compartida
+-- con otro sistema (Supabase, D-078). Con `public` escrito fijo, en una base
+-- compartida esto fallaba si migraba el dueño del esquema y, si migraba el
+-- administrador del proyecto, le entregaba al runtime TODAS las tablas del
+-- otro sistema, presentes y futuras. En una base propia el esquema actual ES
+-- public, así que el resultado es idéntico al de antes (corregido 2026-12-02).
+DO $$
+BEGIN
+  EXECUTE format('GRANT USAGE ON SCHEMA %I TO app_runtime', current_schema());
+  EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO app_runtime',
+                 current_schema());
+  EXECUTE format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO app_runtime',
+                 current_schema());
+  -- Tablas futuras creadas por el rol de migraciones heredan los permisos:
+  EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I
+                    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_runtime', current_schema());
+  EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I
+                    GRANT USAGE, SELECT ON SEQUENCES TO app_runtime', current_schema());
+END
+$$;
 
 -- El runtime JAMÁS toca credenciales de plataforma ni sesiones (auth usa el
 -- cliente admin exclusivamente — ver src/lib/prisma.ts):
@@ -36,7 +49,8 @@ REVOKE INSERT, UPDATE, DELETE ON plans, permissions, role_permissions FROM app_r
 DO $$
 BEGIN
   IF EXISTS (
-    SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = '_prisma_migrations'
+    SELECT 1 FROM pg_tables
+     WHERE schemaname = current_schema() AND tablename = '_prisma_migrations'
   ) THEN
     REVOKE ALL ON _prisma_migrations FROM app_runtime;
   END IF;

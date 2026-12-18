@@ -15,13 +15,36 @@ que la retención sea la del plan contratado y que aparezcan respaldos recientes
 **Eso no exime del ensayo:** lo que importa no es que el respaldo exista, sino
 que se pueda restaurar y que lo restaurado siga siendo seguro.
 
+> **En el proyecto de Supabase (D-079) esto cambia.** El plan Free **no hace
+> ningún respaldo automático**, así que el respaldo semanal deja de ser una buena
+> práctica para ser la única copia. Se hace con
+> `npm.cmd run supabase -w apps/api respaldo`, que respalda solo el esquema
+> `minimarket`: paso 7 de [supabase.md](supabase.md), ensayado de ida y de vuelta.
+
 ## Respaldo manual (antes de una migración grande)
 
 ```bash
-pg_dump "$DATABASE_URL" -Fc -f respaldo_$(date +%F).dump
+pg_dump -d "$DATABASE_URL" --enable-row-security -Fc -f respaldo_$(date +%F).dump
 ```
 
 El formato `-Fc` (custom) permite restaurar tablas sueltas y comprime solo.
+
+> **Corregido el 2026-12-02**, al ensayar la mudanza a Supabase. La versión
+> anterior (`pg_dump "$DATABASE_URL" -Fc …`) tenía dos defectos que el ensayo de
+> agosto no podía ver, porque se hizo en local y como superusuario:
+>
+> - **En Windows, la URI va con `-d`.** El `pg_dump` de Windows deja de leer
+>   opciones tras el primer argumento suelto: con la URI primero responde
+>   "demasiados argumentos" y no respalda nada.
+> - **`--enable-row-security`.** Sin ella, `pg_dump` desactiva la seguridad por
+>   filas, y con `FORCE ROW LEVEL SECURITY` un administrador que no sea
+>   superusuario —el de una base gestionada— **no puede volcar**: falla en la
+>   primera tabla protegida. Con ella, la política de paso del administrador
+>   deja leer todo.
+>
+> Con un rol que esa política NO cubra, el volcado no falla: sale **vacío o
+> incompleto**, en silencio. Por eso el paso 2 del ensayo (comparar conteos)
+> no es opcional.
 
 ## Ensayo de restauración (mensual)
 
@@ -45,7 +68,9 @@ El formato `-Fc` (custom) permite restaurar tablas sueltas y comprime solo.
 
 3. **Verificar que las defensas viajaron con los datos.** Este es el paso que
    suele olvidarse: una base restaurada sin RLS entrega datos de un cliente a
-   otro sin que nada falle a la vista.
+   otro sin que nada falle a la vista. Desde 2026-12-02 lo hace entero
+   `npm run verificar:base -w apps/api` apuntando a la base restaurada; las
+   consultas de abajo quedan como referencia de qué mira.
    ```sql
    -- Esperado el 2026-08-01: 28 tablas con RLS, 56 políticas, 9 triggers
    SELECT COUNT(*) FROM pg_tables t JOIN pg_class c ON c.relname = t.tablename
