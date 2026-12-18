@@ -63,7 +63,8 @@ async function seedUnits() {
 
 async function seedPlans() {
   const plans = [
-    { code: 'basico', name: 'Plan Básico', maxStores: 1, maxUsers: 5, monthlyPrice: 25000n },
+    // Q125 desde el 2026-12-17, por decisión del dueño (antes Q250).
+    { code: 'basico', name: 'Plan Básico', maxStores: 1, maxUsers: 5, monthlyPrice: 12500n },
     { code: 'multi', name: 'Plan Multi-tienda', maxStores: 5, maxUsers: 25, monthlyPrice: 60000n },
   ];
   for (const p of plans) {

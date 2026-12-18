@@ -883,7 +883,7 @@ function EditProductModal({
       const msg = e2 instanceof ApiError ? e2.message : 'Error al guardar';
       // Cada parte se guarda por separado: decir qué sí quedó evita que se
       // repita un cambio que ya entró.
-      setError(hecho.length ? `Se guardó ${hecho.join(' y ')}, pero no lo demás: ${msg}` : msg);
+      setError(hecho.length ? `Quedó guardado: ${hecho.join(', ')}. Lo demás no se guardó: ${msg}` : msg);
       setBusy(false);
     }
   }

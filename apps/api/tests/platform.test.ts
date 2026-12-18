@@ -160,7 +160,10 @@ describe('Suscripciones y cobranza', () => {
     expect(new Date(res.body.periodStart).toISOString().slice(0, 10)).toBe(
       before.periodEnd.toISOString().slice(0, 10),
     );
-    expect(res.body.amount).toBe('25000'); // precio del plan básico
+    // El monto es el precio vigente del plan básico, leído de la base: el
+    // precio lo fija el dueño y cambia (Q250 → Q125 el 2026-12-17).
+    const basico = await prismaAdmin.plan.findUniqueOrThrow({ where: { code: 'basico' } });
+    expect(res.body.amount).toBe(basico.monthlyPrice.toString());
   });
 
   it('suspender bloquea al moroso sin afectar a los demás; el pago lo reactiva', async () => {
