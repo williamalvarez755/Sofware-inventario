@@ -31,10 +31,14 @@ interface ProductRow {
   category: Category | null;
   unit: Unit;
   price: string;
+  basePrice: string;
+  isActive: boolean;
   barcodes?: { id: string; barcode: string }[];
   stockQty?: string;
   minStock?: string;
   lowStock?: boolean;
+  /** Solo llega a quien puede ver costos (A10). */
+  avgCost?: string;
 }
 interface KardexRow {
   id: string;
@@ -81,6 +85,7 @@ export function ProductsPage() {
   const [scanBarcode, setScanBarcode] = useState('');
   const [showScan, setShowScan] = useState(false);
   const [adjustProduct, setAdjustProduct] = useState<ProductRow | null>(null);
+  const [editProduct, setEditProduct] = useState<ProductRow | null>(null);
   const [kardexProduct, setKardexProduct] = useState<ProductRow | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -207,7 +212,10 @@ export function ProductsPage() {
         {rows.map((p) => (
           <Row key={p.id}>
             <Cell>
-              <span className="block font-medium text-[hsl(var(--text-1))]">{p.name}</span>
+              <span className="flex items-center gap-2 font-medium text-[hsl(var(--text-1))]">
+                <span className={p.isActive ? undefined : 'text-[hsl(var(--text-3))] line-through'}>{p.name}</span>
+                {!p.isActive && <Badge>desactivado</Badge>}
+              </span>
               <span className="flex items-center gap-2 text-xs text-[hsl(var(--text-3))]">
                 {p.sku}
                 {p.barcodes?.[0] && (
@@ -235,9 +243,14 @@ export function ProductsPage() {
                   Kardex
                 </Button>
                 {!isWorkerOnly && (
-                  <Button size="sm" variant="outline" onClick={() => setAdjustProduct(p)}>
-                    Ajustar
-                  </Button>
+                  <>
+                    <Button size="sm" variant="outline" onClick={() => setEditProduct(p)}>
+                      Editar
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setAdjustProduct(p)}>
+                      Ajustar
+                    </Button>
+                  </>
                 )}
               </span>
             </Cell>
@@ -305,6 +318,18 @@ export function ProductsPage() {
           onSaved={() => {
             setAdjustProduct(null);
             setNotice('Ajuste registrado en el kardex');
+            load();
+          }}
+        />
+      )}
+      {editProduct && (
+        <EditProductModal
+          storeId={storeId}
+          product={editProduct}
+          onClose={() => setEditProduct(null)}
+          onSaved={(msg) => {
+            setEditProduct(null);
+            setNotice(msg);
             load();
           }}
         />
@@ -757,6 +782,225 @@ function CreateProductModal({
           onClose={() => setShowCamera(false)}
         />
       )}
+    </Modal>
+  );
+}
+
+/** 1250 -> "12.50": el valor que va en un campo de monto. */
+function aQuetzales(centavos: string | number | undefined): string {
+  return (Number(centavos ?? 0) / 100).toFixed(2);
+}
+
+/** Centavos de un campo de monto, o null si lo escrito no es un monto. */
+function leerMonto(texto: string): number | null {
+  try {
+    const c = toCentavos(texto || '0');
+    return c >= 0 ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Corregir un producto mal registrado (D-081). El caso que lo pidió: un
+ * cliente escribió el precio de venta en la casilla del costo, y cada venta
+ * salía con 0 % de ganancia. Borrar y volver a registrar no sirve: un producto
+ * con ventas no se puede borrar (D-007) y el código y el SKU seguirían
+ * ocupados. Por eso se edita, y el costo tiene su propio camino con motivo,
+ * porque cambia cuánto se gana.
+ */
+function EditProductModal({
+  storeId, product, onClose, onSaved,
+}: {
+  storeId: string;
+  product: ProductRow;
+  onClose: () => void;
+  onSaved: (msg: string) => void;
+}) {
+  const veCostos = product.avgCost !== undefined;
+  const inicial = {
+    name: product.name,
+    categoryName: product.category?.name ?? '',
+    price: aQuetzales(product.basePrice),
+    minStock: product.minStock ? String(Number(product.minStock)) : '0',
+    cost: aQuetzales(product.avgCost),
+  };
+  const [form, setForm] = useState(inicial);
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    setError(null);
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+  };
+
+  const precio = leerMonto(form.price);
+  const costo = leerMonto(form.cost);
+  const cambiaCosto = veCostos && form.cost !== inicial.cost;
+  const ganancia = precio !== null && costo !== null && veCostos ? precio - costo : null;
+  const margen = ganancia !== null && precio ? Math.round((ganancia / precio) * 1000) / 10 : null;
+  const precioTienda = product.price !== product.basePrice;
+
+  async function guardar(e: FormEvent) {
+    e.preventDefault();
+    if (precio === null) return setError('El precio de venta no es un monto válido');
+    if (cambiaCosto && costo === null) return setError('El costo no es un monto válido');
+    if (cambiaCosto && reason.trim().length < 3) {
+      return setError('Escriba el motivo del cambio de costo: queda en la bitácora');
+    }
+    setError(null);
+    setBusy(true);
+    const hecho: string[] = [];
+    try {
+      const cambios: Record<string, unknown> = {};
+      if (form.name.trim() !== inicial.name) cambios.name = form.name.trim();
+      if (form.price !== inicial.price) cambios.price = precio;
+      if (form.categoryName.trim() !== inicial.categoryName) {
+        if (form.categoryName.trim()) cambios.categoryName = form.categoryName.trim();
+        else cambios.categoryId = null;
+      }
+      if (Object.keys(cambios).length) {
+        await api(`/api/products/${product.id}`, { method: 'PATCH', body: JSON.stringify(cambios) });
+        hecho.push('los datos');
+      }
+      if (form.minStock !== inicial.minStock) {
+        await api(`/api/products/${product.id}/stores/${storeId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ minStock: Number(form.minStock || '0') }),
+        });
+        hecho.push('la existencia mínima');
+      }
+      if (cambiaCosto) {
+        await api('/api/inventory/cost-corrections', {
+          method: 'POST',
+          body: JSON.stringify({ storeId, productId: product.id, unitCost: costo, reason: reason.trim() }),
+        });
+        hecho.push('el costo');
+      }
+      onSaved(hecho.length ? `Producto actualizado: ${hecho.join(', ')}` : 'Sin cambios que guardar');
+    } catch (e2) {
+      const msg = e2 instanceof ApiError ? e2.message : 'Error al guardar';
+      // Cada parte se guarda por separado: decir qué sí quedó evita que se
+      // repita un cambio que ya entró.
+      setError(hecho.length ? `Se guardó ${hecho.join(' y ')}, pero no lo demás: ${msg}` : msg);
+      setBusy(false);
+    }
+  }
+
+  async function cambiarEstado() {
+    setError(null);
+    setBusy(true);
+    try {
+      await api(`/api/products/${product.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: !product.isActive }),
+      });
+      onSaved(product.isActive ? `"${product.name}" ya no aparece en Vender` : `"${product.name}" vuelve a estar a la venta`);
+    } catch (e2) {
+      setError(e2 instanceof ApiError ? e2.message : 'Error al guardar');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={`Editar: ${product.name}`} description={product.sku} onClose={onClose} wide>
+      <form onSubmit={guardar}>
+        <Field label="Nombre" required minLength={2} value={form.name} onChange={set('name')} />
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Field label="Categoría" placeholder="ej. Bebidas" value={form.categoryName} onChange={set('categoryName')} />
+          <Field
+            label="Precio de venta (Q)"
+            type="number"
+            step="0.01"
+            min="0"
+            required
+            value={form.price}
+            onChange={set('price')}
+            className="money"
+            hint={precioTienda ? `En esta tienda se vende a ${formatQ(BigInt(product.price))} (precio propio de la tienda).` : undefined}
+          />
+          <Field
+            label="Existencia mínima"
+            type="number"
+            step={product.unit.allowsDecimals ? '0.001' : '1'}
+            min="0"
+            value={form.minStock}
+            onChange={set('minStock')}
+            className="money"
+            hint="Cuando la existencia baje de aquí, el producto aparece en «Hay que reponer»."
+          />
+        </div>
+
+        {veCostos && (
+          <fieldset className="mt-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--text-1)/0.035)] p-4">
+            <legend className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--text-3))]">
+              Costo de compra en esta tienda
+            </legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field
+                label="Costo unitario (Q)"
+                type="number"
+                step="0.01"
+                min="0"
+                value={form.cost}
+                onChange={set('cost')}
+                className="money"
+                hint={`Hoy: ${formatQ(BigInt(product.avgCost ?? '0'))}`}
+              />
+              {cambiaCosto && (
+                <Field
+                  label="Motivo del cambio"
+                  required
+                  minLength={3}
+                  placeholder="ej. se cargó el precio de venta"
+                  value={reason}
+                  onChange={(e) => {
+                    setError(null);
+                    setReason(e.target.value);
+                  }}
+                  hint="Obligatorio: queda en la bitácora."
+                />
+              )}
+            </div>
+            {ganancia !== null && (
+              <p className="mt-3 text-sm text-[hsl(var(--text-2))]" aria-live="polite">
+                Ganancia por unidad:{' '}
+                <span className={ganancia > 0 ? 'money font-semibold text-[hsl(var(--ok))]' : 'money font-semibold text-[hsl(var(--danger))]'}>
+                  {formatQ(ganancia)}{margen !== null ? ` (${margen} %)` : ''}
+                </span>
+                {ganancia <= 0 && ' — con este costo, cada venta sale sin ganancia.'}
+              </p>
+            )}
+            <p className="mt-2 text-xs text-[hsl(var(--text-3))]">
+              El costo nuevo se usa desde la próxima venta. Las ventas ya hechas conservan el costo con
+              que se vendieron; si una quedó sin ganancia, anúlela desde Caja y regístrela de nuevo.
+            </p>
+          </fieldset>
+        )}
+
+        {error && <div className="mt-4"><Notice tone="danger" icon="alerta">{error}</Notice></div>}
+        <Button type="submit" variant="primary" size="lg" loading={busy} className="mt-5 w-full">
+          Guardar cambios
+        </Button>
+      </form>
+
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[hsl(var(--border))] pt-4">
+        <p className="max-w-sm text-xs text-[hsl(var(--text-3))]">
+          {product.isActive
+            ? 'Un producto con ventas no se borra: se desactiva. Deja de aparecer en Vender y su historial se conserva.'
+            : 'Está desactivado: no aparece en Vender. Su historial está intacto.'}
+        </p>
+        <Button
+          type="button"
+          size="sm"
+          variant={product.isActive ? 'danger' : 'outline'}
+          disabled={busy}
+          onClick={cambiarEstado}
+        >
+          {product.isActive ? 'Desactivar producto' : 'Reactivar producto'}
+        </Button>
+      </div>
     </Modal>
   );
 }

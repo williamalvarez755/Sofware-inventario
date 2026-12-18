@@ -139,6 +139,7 @@ export const productUpdateSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   description: z.string().trim().max(500).nullable().optional(),
   categoryId: z.string().uuid().nullable().optional(),
+  categoryName: z.string().trim().min(2).max(60).optional(), // como en el alta: la busca o la crea
   price: centavos.optional(),
   isActive: z.boolean().optional(),
 });
@@ -175,6 +176,9 @@ export const productListQuerySchema = z.object({
   categoryId: uuidOpcionalEnUrl,
   storeId: uuidOpcionalEnUrl,
   page: z.coerce.number().int().min(1).default(1),
+  // Vender pide solo los activos: un producto desactivado no debe ofrecerse
+  // en el mostrador. El catálogo los pide todos, para poder reactivarlos.
+  active: z.enum(['true']).optional(),
 });
 
 // ---- Inventario (Fase 1) ----
@@ -193,6 +197,20 @@ export const adjustmentSchema = z.object({
   reason: z.string().trim().min(3, 'El motivo es obligatorio').max(300),
 });
 export type AdjustmentInput = z.infer<typeof adjustmentSchema>;
+
+/**
+ * Corrección del costo de compra (CPP) de un producto en una tienda (D-081):
+ * para cuando se cargó mal, como un costo igual al precio de venta. Cambia el
+ * costo con que se calcula la ganancia de las ventas NUEVAS; las ya hechas
+ * conservan el suyo (D-006). El motivo es obligatorio: queda en la bitácora.
+ */
+export const costCorrectionSchema = z.object({
+  storeId: z.string().uuid(),
+  productId: z.string().uuid(),
+  unitCost: centavos,
+  reason: z.string().trim().min(3, 'El motivo es obligatorio').max(300),
+});
+export type CostCorrectionInput = z.infer<typeof costCorrectionSchema>;
 
 export const kardexQuerySchema = z.object({
   storeId: z.string().uuid(),
@@ -450,6 +468,7 @@ export const CRITICAL_ACTIONS = [
   'cash.withdrawal',
   'cash.close',
   'inventory.adjust',
+  'inventory.cost_correction',
   'product.price_change',
   'purchase.void',
   'expense.update',

@@ -83,11 +83,12 @@ const PRODUCT_INCLUDE = {
 
 export async function listProducts(
   db: TenantClient,
-  opts: { search?: string; categoryId?: string; storeId?: string; page: number },
+  opts: { search?: string; categoryId?: string; storeId?: string; page: number; active?: 'true' },
   includeCosts: boolean,
 ) {
   const where: Prisma.ProductWhereInput = {
     deletedAt: null,
+    ...(opts.active === 'true' ? { isActive: true } : {}),
     ...(opts.categoryId ? { categoryId: opts.categoryId } : {}),
     ...(opts.search
       ? {
@@ -256,16 +257,39 @@ export async function updateProduct(
     const before = await tx.product.findFirst({ where: { id: productId, deletedAt: null } });
     if (!before) throw notFound('Producto no encontrado');
 
+    // Por nombre, igual que en el alta: la pantalla de edición no tiene por qué
+    // conocer los identificadores de las categorías.
+    const categoryId =
+      input.categoryName !== undefined
+        ? await resolveCategory(tx, tenantId, undefined, input.categoryName)
+        : input.categoryId;
+
     const product = await tx.product.update({
       where: { id: productId },
       data: {
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
+        ...(categoryId !== undefined ? { categoryId } : {}),
         ...(input.price !== undefined ? { basePrice: BigInt(input.price) } : {}),
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       },
     });
+
+    // Lo demás que cambió, con su antes y después: un nombre o una categoría
+    // corregidos también son algo que el dueño puede querer rastrear.
+    const cambio = (k: 'name' | 'categoryId' | 'isActive') => before[k] !== product[k];
+    const otros = (['name', 'categoryId', 'isActive'] as const).filter(cambio);
+    if (otros.length) {
+      await audit(tx, {
+        tenantId,
+        userId,
+        action: 'product.update',
+        entityType: 'product',
+        entityId: productId,
+        before: Object.fromEntries(otros.map((k) => [k, before[k]])),
+        after: Object.fromEntries(otros.map((k) => [k, product[k]])),
+      }, req);
+    }
 
     // Cambio de precio: acción auditable específica (CLAUDE.md §3.1)
     if (input.price !== undefined && BigInt(input.price) !== before.basePrice) {
@@ -277,14 +301,6 @@ export async function updateProduct(
         entityId: productId,
         before: { price: before.basePrice.toString() },
         after: { price: String(input.price) },
-      }, req);
-    } else {
-      await audit(tx, {
-        tenantId,
-        userId,
-        action: 'product.update',
-        entityType: 'product',
-        entityId: productId,
       }, req);
     }
     return product;

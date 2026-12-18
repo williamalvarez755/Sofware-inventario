@@ -156,7 +156,7 @@ export function PosPage() {
   const lookup = useCallback(
     async (term: string) => {
       const data = await api<{ rows: ProductHit[] }>(
-        `/api/products?storeId=${storeId}&search=${encodeURIComponent(term)}`,
+        `/api/products?storeId=${storeId}&active=true&search=${encodeURIComponent(term)}`,
       );
       const exact = data.rows.find((p) => p.barcodes.some((b) => b.barcode === term));
       if (exact) return addToCart(exact);

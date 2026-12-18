@@ -13,6 +13,8 @@ qué toca en el código y qué NO se va a hacer, cuando corresponde.
 
 ### 1. Editar y desactivar productos · existencia mínima
 
+> **Estado 2026-12-17: hecho** (D-081), a partir del pedido de un cliente que cargó mal un costo. Cambió respecto de esta propuesta: hay un botón **Editar** por fila en vez de un menú; desactivar vive dentro del formulario; y se sumó la corrección del costo de compra, que no estaba prevista. Quedan pendientes el precio propio por tienda (`priceOverride`) y el aviso de "vendería con pérdida" al guardar (hoy la ganancia se ve en vivo, en rojo, solo para quien ve costos).
+
 **Hallazgo clave de la Fase 0: esto ya existe en el API.** No hay que escribir
 un endpoint ni una migración.
 
