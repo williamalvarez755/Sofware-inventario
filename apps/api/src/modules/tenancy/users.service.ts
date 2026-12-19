@@ -1,10 +1,10 @@
-import { randomInt } from 'node:crypto';
 import argon2 from 'argon2';
 import type { Request } from 'express';
 import { Prisma } from '@prisma/client';
 import { v7 as uuidv7 } from 'uuid';
 import { ROLE_PERMISSIONS, type Role } from '@minimarket/shared';
 import { audit } from '../audit/audit.service.js';
+import { contrasenaTemporal } from '../../lib/contrasena-temporal.js';
 import { AppError, forbidden, notFound } from '../../lib/errors.js';
 import { prismaAdmin, withTenantTx } from '../../lib/prisma.js';
 import { assertStoreAccess, type MembershipLike } from '../../lib/store-access.js';
@@ -44,21 +44,6 @@ export interface UsuarioInput {
   role: Role;
   storeIds: string[];
   password?: string;
-}
-
-/**
- * Contraseña temporal legible por teléfono: sin caracteres ambiguos (l/1/O/0).
- * El dueño se la dicta al cajero en voz alta y este la cambia al entrar.
- * Misma forma que la del onboarding (D-029), por la misma razón.
- */
-function contrasenaTemporal(): string {
-  const letras = 'abcdefghijkmnpqrstuvwxyz';
-  const digitos = '23456789';
-  let out = '';
-  for (let i = 0; i < 6; i++) out += letras[randomInt(letras.length)];
-  out += '-';
-  for (let i = 0; i < 4; i++) out += digitos[randomInt(digitos.length)];
-  return out;
 }
 
 /** El rol más alto que tiene el actor, mirando todas sus membresías. */

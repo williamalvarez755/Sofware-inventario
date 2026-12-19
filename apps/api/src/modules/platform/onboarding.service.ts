@@ -6,30 +6,16 @@
  * Usa prismaAdmin porque opera POR ENCIMA de los tenants (aún no existe el que
  * se está creando, así que no hay contexto RLS que fijar).
  */
-import { randomInt } from 'node:crypto';
 import argon2 from 'argon2';
 import { v7 as uuidv7 } from 'uuid';
 import type { Request } from 'express';
 import type { TenantOnboardInput } from '@minimarket/shared';
+import { contrasenaTemporal } from '../../lib/contrasena-temporal.js';
 import { AppError, notFound } from '../../lib/errors.js';
 import { prismaAdmin } from '../../lib/prisma.js';
 import { audit } from '../audit/audit.service.js';
 
 const EXPENSE_CATEGORIES = ['Servicios (luz/agua)', 'Transporte', 'Limpieza', 'Otros'];
-
-/**
- * Contraseña temporal legible por teléfono: sin caracteres ambiguos (l/1/O/0),
- * porque el super admin se la va a dictar al cliente por WhatsApp o llamada.
- */
-function temporaryPassword(): string {
-  const letters = 'abcdefghijkmnpqrstuvwxyz';
-  const digits = '23456789';
-  let out = '';
-  for (let i = 0; i < 6; i++) out += letters[randomInt(letters.length)];
-  out += '-';
-  for (let i = 0; i < 4; i++) out += digits[randomInt(digits.length)];
-  return out;
-}
 
 export async function onboardTenant(
   input: TenantOnboardInput,
@@ -64,7 +50,7 @@ export async function onboardTenant(
   // El super admin puede dictar él mismo la contraseña —a veces el cliente
   // está al teléfono y prefiere una que recuerde— o dejar que se genere. En
   // los dos casos queda marcada como temporal: el dueño la cambia al entrar.
-  const password = input.ownerPassword ?? temporaryPassword();
+  const password = input.ownerPassword ?? contrasenaTemporal();
   const passwordHash = await argon2.hash(password);
   const tenantId = uuidv7();
   const storeId = uuidv7();

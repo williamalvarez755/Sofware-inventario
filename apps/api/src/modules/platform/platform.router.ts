@@ -3,6 +3,7 @@ import {
   impersonateSchema,
   loginSchema,
   planSchema,
+  platformPasswordResetSchema,
   subscriptionSchema,
   tenantOnboardSchema,
   tenantPurgeSchema,
@@ -28,6 +29,7 @@ import {
   impersonateTenant,
   listPlans,
   listTenants,
+  resetTenantUserPassword,
   setTenantStatus,
   updatePlan,
 } from './platform.service.js';
@@ -115,6 +117,23 @@ platformRouter.post(
     res
       .status(201)
       .json(await createSubscription(req.params.id as string, req.body, req.auth!.userId, req));
+  },
+);
+
+/** Contraseña nueva para un usuario del cliente que perdió la suya (D-083). */
+platformRouter.post(
+  '/tenants/:id/users/:userId/password',
+  validate(platformPasswordResetSchema),
+  async (req, res) => {
+    res.json(
+      await resetTenantUserPassword(
+        req.params.id as string,
+        req.params.userId as string,
+        req.body,
+        req.auth!.userId,
+        req,
+      ),
+    );
   },
 );
 

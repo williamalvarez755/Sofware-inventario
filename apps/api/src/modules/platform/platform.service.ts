@@ -2,9 +2,11 @@
  * Módulo de plataforma (super admin). Usa prismaAdmin: opera POR ENCIMA de los
  * tenants (rol de conexión distinto, sin contexto RLS) y todo queda auditado.
  */
+import argon2 from 'argon2';
 import { v7 as uuidv7 } from 'uuid';
 import type { Request } from 'express';
 import type { SubscriptionStatus, TenantStatus } from '@prisma/client';
+import { contrasenaTemporal } from '../../lib/contrasena-temporal.js';
 import { AppError, notFound } from '../../lib/errors.js';
 import { prismaAdmin } from '../../lib/prisma.js';
 import { signAccessToken } from '../../lib/tokens.js';
@@ -79,7 +81,16 @@ export async function getTenantDetail(tenantId: string) {
       },
       stores: { select: { id: true, name: true, isActive: true, createdAt: true } },
       users: {
-        select: { id: true, name: true, email: true, isActive: true, lastLoginAt: true },
+        select: {
+          id: true,
+          name: true,
+          username: true,
+          email: true,
+          isActive: true,
+          mustChangePassword: true,
+          lastLoginAt: true,
+          memberships: { where: { isActive: true }, select: { role: true } },
+        },
         orderBy: { createdAt: 'asc' },
       },
     },
@@ -100,6 +111,14 @@ export async function getTenantDetail(tenantId: string) {
 
   return {
     ...tenant,
+    users: tenant.users.map(({ memberships, ...u }) => ({
+      ...u,
+      // El rol más alto entre sus tiendas: en la ficha importa quién es el dueño.
+      role:
+        (['OWNER', 'STORE_ADMIN', 'WORKER'] as const).find((rol) =>
+          memberships.some((m) => m.role === rol),
+        ) ?? null,
+    })),
     activity: {
       sales30d: activity?.sales_30d ?? 0,
       salesTotal30d: (activity?.sales_total_30d ?? 0n).toString(),
@@ -107,6 +126,84 @@ export async function getTenantDetail(tenantId: string) {
       products: activity?.products ?? 0,
     },
   };
+}
+
+/**
+ * El super admin le pone una contraseña nueva a un usuario de un cliente.
+ *
+ * Es el rescate para cuando el DUEÑO pierde la suya: a un cajero se la
+ * reinicia el dueño desde Usuarios, pero al dueño no había quien se la
+ * devolviera. Nadie puede leer la anterior —solo existe su hash—, así que
+ * siempre es una nueva.
+ *
+ * Lo que impide que esto sea una puerta para apropiarse de una cuenta en
+ * silencio (D-083):
+ *  - queda como temporal: al entrar, la persona está obligada a cambiarla, y
+ *    el super admin deja de conocerla;
+ *  - cierra todas las sesiones abiertas de esa persona;
+ *  - exige motivo y queda en la bitácora DEL CLIENTE, no solo en la de la
+ *    plataforma. La contraseña nunca se escribe ahí.
+ *
+ * No toca la verificación en dos pasos: quien la tenga activa sigue
+ * necesitando su teléfono, y por eso la respuesta lo avisa.
+ */
+export async function resetTenantUserPassword(
+  tenantId: string,
+  userId: string,
+  input: { password?: string; reason: string },
+  platformUserId: string,
+  req: Request,
+) {
+  const password = input.password ?? contrasenaTemporal();
+  const passwordHash = await argon2.hash(password);
+
+  return prismaAdmin.$transaction(async (tx) => {
+    // Con el tenant en el filtro: prismaAdmin no pasa por RLS.
+    const user = await tx.user.findFirst({
+      where: { id: userId, tenantId },
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        isActive: true,
+        totp: { select: { enabledAt: true } },
+      },
+    });
+    if (!user) throw notFound('Usuario no encontrado');
+    if (!user.isActive) {
+      throw new AppError(
+        409,
+        'USER_INACTIVE',
+        'Ese usuario está desactivado: con la contraseña nueva tampoco podría entrar. El dueño lo reactiva desde Usuarios.',
+      );
+    }
+
+    await tx.user.update({
+      where: { id: user.id },
+      data: { passwordHash, mustChangePassword: true },
+    });
+    await tx.refreshToken.updateMany({
+      where: { userId: user.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    await audit(tx, {
+      tenantId,
+      platformUserId,
+      action: 'platform.user_password_reset',
+      entityType: 'user',
+      entityId: user.id,
+      after: { username: user.username, reason: input.reason },
+    }, req);
+
+    // Se devuelve UNA sola vez: en la base solo queda el hash.
+    return {
+      id: user.id,
+      name: user.name,
+      username: user.username,
+      password,
+      twoFactorEnabled: Boolean(user.totp?.enabledAt),
+    };
+  });
 }
 
 // ─────────────────────────── Planes ───────────────────────────

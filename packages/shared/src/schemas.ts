@@ -435,6 +435,15 @@ export const impersonateSchema = z.object({
   reason: z.string().trim().min(5, 'Indique el motivo del acceso').max(200),
 });
 
+/**
+ * Contraseña nueva que el super admin le pone a un usuario de un cliente.
+ * Sin `password`, el servidor genera una temporal fácil de dictar.
+ */
+export const platformPasswordResetSchema = z.object({
+  password: passwordSchema.optional(),
+  reason: z.string().trim().min(5, 'Indique el motivo (mínimo 5 letras)').max(200),
+});
+
 // ---- Reportes (Fase 4) ----
 /** Fechas en formato YYYY-MM-DD, interpretadas en horario de Guatemala. */
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use el formato AAAA-MM-DD');
@@ -474,6 +483,7 @@ export const CRITICAL_ACTIONS = [
   'expense.update',
   'auth.login_failed',
   'auth.refresh_reuse_detected',
+  'platform.user_password_reset',
 ] as const;
 
 // ---- Usuarios de la tienda (seguridad: hace alcanzable el RBAC) ----
