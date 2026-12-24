@@ -12,15 +12,21 @@ import { Button, Field, Notice, Panel } from './ui';
  *    teléfono; esa clave la conocen dos personas, así que no puede quedar
  *    puesta indefinidamente.
  *  - dentro de un modal, cuando alguien la cambia por su cuenta.
+ *
+ * `cambiar` la sustituye el panel de plataforma, que tiene su propia sesión
+ * (D-031); por omisión cambia la de la cuenta de tienda.
  */
 export function CambiarContrasena({
   obligatorio,
   onListo,
+  cambiar,
 }: {
   obligatorio?: boolean;
   onListo?: () => void;
+  cambiar?: (actual: string, nueva: string) => Promise<void>;
 }) {
   const { cambiarContrasena, logout } = useAuth();
+  const guardar = cambiar ?? cambiarContrasena;
   const [actual, setActual] = useState('');
   const [nueva, setNueva] = useState('');
   const [repetir, setRepetir] = useState('');
@@ -36,7 +42,7 @@ export function CambiarContrasena({
     setError(null);
     setBusy(true);
     try {
-      await cambiarContrasena(actual, nueva);
+      await guardar(actual, nueva);
       onListo?.();
     } catch (e2) {
       setError(e2 instanceof ApiError ? e2.message : 'No se pudo cambiar la contraseña');

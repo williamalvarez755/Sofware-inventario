@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatQ, toCentavos } from '@minimarket/shared';
 import { ApiError, startImpersonation } from '../../api/client';
-import { platformApi, platformLogout } from '../../api/platformClient';
+import { platformApi, platformChangePassword, platformLogout } from '../../api/platformClient';
 import { BotonApariencia } from '../../components/BotonApariencia';
+import { CambiarContrasena } from '../../components/CambiarContrasena';
 import { Marca } from '../../components/Marca';
 import {
   Badge, Button, Cell, Empty, Field, IconButton, Modal, Notice, Panel,
@@ -40,6 +41,7 @@ interface Plan {
 
 const STATUS_TONE = { ACTIVE: 'ok', SUSPENDED: 'danger', CANCELLED: 'neutral' } as const;
 const STATUS_LABEL = { ACTIVE: 'Activo', SUSPENDED: 'Suspendido', CANCELLED: 'Cancelado' };
+const ROLE_LABEL = { OWNER: 'Dueño', STORE_ADMIN: 'Encargado', WORKER: 'Cajero' } as const;
 
 export function PlatformDashboardPage() {
   const navigate = useNavigate();
@@ -55,6 +57,8 @@ export function PlatformDashboardPage() {
   const [purgeTarget, setPurgeTarget] = useState<TenantRow | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [impersonateTarget, setImpersonateTarget] = useState<TenantRow | null>(null);
+  const [claveTarget, setClaveTarget] = useState<ClaveTarget | null>(null);
+  const [miClave, setMiClave] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -91,6 +95,7 @@ export function PlatformDashboardPage() {
             </span>
           </span>
           <div className="ml-auto flex items-center gap-1">
+            <IconButton icon="candado" label="Cambiar mi contraseña" onClick={() => setMiClave(true)} />
             <BotonApariencia />
             <IconButton
               icon="salir"
@@ -359,7 +364,29 @@ export function PlatformDashboardPage() {
             setNotice(msg);
             load();
           }}
+          onClave={(user, tenantName) => {
+            setClaveTarget({ tenantId: detailId, tenantName, user });
+            setDetailId(null);
+          }}
         />
+      )}
+      {claveTarget && (
+        <ClaveUsuarioModal target={claveTarget} onClose={() => setClaveTarget(null)} />
+      )}
+      {miClave && (
+        <Modal
+          title="Cambiar mi contraseña"
+          description="Cuenta de super admin"
+          onClose={() => setMiClave(false)}
+        >
+          <CambiarContrasena
+            cambiar={platformChangePassword}
+            onListo={() => {
+              setMiClave(false);
+              setNotice('Contraseña cambiada. Se cerraron sus demás sesiones abiertas.');
+            }}
+          />
+        </Modal>
       )}
     </div>
   );
@@ -735,6 +762,139 @@ function ImpersonateModal({
   );
 }
 
+interface TenantUser {
+  id: string;
+  name: string;
+  username: string;
+  isActive: boolean;
+  mustChangePassword: boolean;
+  lastLoginAt: string | null;
+  role: keyof typeof ROLE_LABEL | null;
+}
+
+interface ClaveTarget {
+  tenantId: string;
+  tenantName: string;
+  user: TenantUser;
+}
+
+/**
+ * Contraseña nueva para alguien de un cliente, casi siempre el dueño que
+ * olvidó la suya (D-083). La anterior no se puede leer —solo existe su
+ * hash—, así que siempre es una nueva, y se muestra una sola vez.
+ */
+function ClaveUsuarioModal({ target, onClose }: { target: ClaveTarget; onClose: () => void }) {
+  const [password, setPassword] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [hecho, setHecho] = useState<{
+    username: string;
+    password: string;
+    twoFactorEnabled: boolean;
+  } | null>(null);
+
+  const corta = password.length > 0 && password.length < 8;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (corta) return;
+    setError(null);
+    setBusy(true);
+    try {
+      setHecho(
+        await platformApi(
+          `/api/platform/tenants/${target.tenantId}/users/${target.user.id}/password`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ password: password || undefined, reason: reason.trim() }),
+          },
+        ),
+      );
+    } catch (e2) {
+      setError(e2 instanceof ApiError ? e2.message : 'No se pudo cambiar la contraseña');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (hecho) {
+    return (
+      <Modal
+        title="Anote esta contraseña"
+        description="No se vuelve a mostrar. Al entrar con ella tendrá que cambiarla."
+        onClose={onClose}
+      >
+        <div className="glass-soft rounded-xl p-4 text-center">
+          <p className="rotulo">Usuario</p>
+          <p className="money text-lg font-semibold text-[hsl(var(--text-1))]">{hecho.username}</p>
+          <p className="rotulo mt-3">Contraseña temporal</p>
+          <p className="money text-2xl font-bold tracking-wide text-[hsl(var(--accent-strong))]">
+            {hecho.password}
+          </p>
+        </div>
+        {hecho.twoFactorEnabled && (
+          <div className="mt-3">
+            <Notice tone="warn" icon="alerta">
+              Tiene activada la verificación en dos pasos: además de la contraseña, le va a
+              pedir el código de su teléfono.
+            </Notice>
+          </div>
+        )}
+        <Button variant="primary" className="mt-4 w-full" onClick={onClose}>
+          Ya la anoté
+        </Button>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal
+      title={`Cambiar la contraseña de ${target.user.name}`}
+      description={`${target.tenantName} · usuario ${target.user.username}`}
+      onClose={onClose}
+    >
+      <form onSubmit={submit}>
+        <Notice tone="neutral">
+          La contraseña que tiene deja de servir y se cierran sus sesiones abiertas. Al entrar
+          con la nueva, el sistema le pide cambiarla.
+        </Notice>
+        <Field
+          label="Contraseña nueva (opcional)"
+          placeholder="se genera una sola"
+          autoComplete="off"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          className="mt-4"
+          error={corta ? 'Debe tener al menos 8 caracteres' : undefined}
+          hint={corta ? undefined : 'Déjela vacía y se genera una fácil de dictar por teléfono.'}
+        />
+        <Field
+          label="Motivo"
+          required
+          minLength={5}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          className="mt-3"
+          placeholder="ej. olvidó su contraseña y llamó"
+          hint="Obligatorio: el cliente lo ve en su bitácora."
+        />
+        {error && <div className="mt-4"><Notice tone="danger" icon="alerta">{error}</Notice></div>}
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          loading={busy}
+          disabled={corta}
+          className="mt-5 w-full"
+        >
+          Cambiar contraseña
+        </Button>
+      </form>
+    </Modal>
+  );
+}
+
 interface TenantDetail {
   id: string;
   name: string;
@@ -742,7 +902,7 @@ interface TenantDetail {
   status: keyof typeof STATUS_LABEL;
   contactEmail: string | null;
   stores: { id: string; name: string }[];
-  users: { id: string; name: string; username: string }[];
+  users: TenantUser[];
   subscriptions: {
     id: string; status: string; periodStart: string; periodEnd: string;
     amount: string; paymentNote: string | null; plan: { code: string; name: string };
@@ -751,12 +911,13 @@ interface TenantDetail {
 }
 
 function TenantDetailModal({
-  tenantId, plans, onClose, onChanged,
+  tenantId, plans, onClose, onChanged, onClave,
 }: {
   tenantId: string;
   plans: Plan[];
   onClose: () => void;
   onChanged: (msg: string) => void;
+  onClave: (user: TenantUser, tenantName: string) => void;
 }) {
   const [detail, setDetail] = useState<TenantDetail | null>(null);
   const [planCode, setPlanCode] = useState('');
@@ -831,11 +992,39 @@ function TenantDetailModal({
           </div>
 
           <p className="mt-4 text-sm text-[hsl(var(--text-2))]">
-            {detail.stores.map((s) => s.name).join(', ')} · {detail.users.length} usuario(s)
-            {detail.users[0] && (
-              <span className="text-[hsl(var(--text-3))]"> · dueño: {detail.users[0].username}</span>
-            )}
+            Tiendas: {detail.stores.map((s) => s.name).join(', ')}
           </p>
+
+          <div className="mt-5">
+            <SectionTitle>Usuarios</SectionTitle>
+            <div className="max-h-56 overflow-y-auto">
+              {detail.users.map((u) => (
+                <div
+                  key={u.id}
+                  className="flex items-center justify-between gap-3 border-b border-[hsl(var(--border)/0.65)] py-2 text-sm last:border-0"
+                >
+                  <span className="min-w-0">
+                    <span className="font-medium text-[hsl(var(--text-1))]">{u.name}</span>
+                    <span className="text-[hsl(var(--text-3))]"> · {u.username}</span>
+                    <span className="block text-xs text-[hsl(var(--text-3))]">
+                      {u.role ? ROLE_LABEL[u.role] : 'Sin tienda'}
+                      {!u.isActive && ' · desactivado'}
+                      {u.mustChangePassword && ' · debe cambiar su contraseña'}
+                      {' · '}
+                      {u.lastLoginAt
+                        ? `último ingreso ${new Date(u.lastLoginAt).toLocaleDateString('es-GT')}`
+                        : 'nunca ha entrado'}
+                    </span>
+                  </span>
+                  {u.isActive && (
+                    <Button size="sm" icon="candado" onClick={() => onClave(u, detail.name)}>
+                      Cambiar contraseña
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
 
           <div className="mt-5">
             <SectionTitle>Historial de suscripciones</SectionTitle>

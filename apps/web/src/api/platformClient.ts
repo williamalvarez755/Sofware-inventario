@@ -88,6 +88,21 @@ export async function platformApi<T>(path: string, options: RequestInit = {}): P
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+/**
+ * Cambia la contraseña del propio super admin. El servidor cierra todas sus
+ * sesiones y devuelve una nueva para esta pestaña (D-045).
+ */
+export async function platformChangePassword(actual: string, nueva: string): Promise<void> {
+  const tokens = await platformApi<{ accessToken: string; refreshToken: string }>(
+    '/api/auth/password',
+    {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword: actual, newPassword: nueva }),
+    },
+  );
+  setPlatformSession(tokens);
+}
+
 export async function restorePlatformSession(): Promise<boolean> {
   return localStorage.getItem(REFRESH_KEY) ? tryRefresh() : false;
 }
